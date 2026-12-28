@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="es"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>WTE1 · Torre de Ecthelion</title>
+<meta name="theme-color" content="#1f3352">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon.png">
+<style>
+:root{--piedra:#eef1f5;--hoja:#fff;--tinta:#18243a;--gris:#5b6779;--torre:#1f3352;--plata:#c5ceda;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--piedra:#101826;--hoja:#1a2537;--tinta:#e9edf4;--gris:#9daabd;--torre:#31496f;--plata:#35445e;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--piedra);color:var(--tinta);font:16px/1.4 system-ui,sans-serif}
+header{background:var(--torre);color:#fff;padding:calc(env(safe-area-inset-top) + 14px) 16px 14px}
+.almenas{height:12px;background:repeating-linear-gradient(90deg,var(--torre) 0 22px,transparent 22px 36px);margin-bottom:6px}
+h1{margin:0 0 10px;font:600 24px "Iowan Old Style",Palatino,Georgia,serif}
+input,select,button{font:inherit;font-size:16px}
+#q{width:100%;padding:11px 12px;border:0;border-radius:6px;background:var(--hoja);color:var(--tinta)}
+.campos{display:grid;grid-template-columns:repeat(4,1fr);margin-top:8px;border:1px solid #ffffff66;border-radius:6px;overflow:hidden}
+.campos button{border:0;background:none;color:#fff;padding:7px 0}
+.campos button[aria-pressed=true]{background:#fff;color:#1f3352;font-weight:600}
+main{max-width:720px;margin:auto;padding:12px 14px calc(env(safe-area-inset-bottom) + 30px)}
+.filtros{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+select{width:100%;padding:8px;border:1px solid var(--plata);border-radius:6px;background:var(--hoja);color:var(--tinta)}
+#n{color:var(--gris);margin:12px 2px 4px}
+article{background:var(--hoja);border-bottom:1px solid var(--plata);padding:11px 12px}
+h2{margin:0;font:600 17px/1.3 "Iowan Old Style",Palatino,Georgia,serif;overflow-wrap:anywhere}
+article p{margin:3px 0 0;color:var(--gris);font-size:14px}
+details{font-size:13px;color:var(--gris);margin-top:4px;overflow-wrap:anywhere}
+</style></head><body>
+<header><h1>Torre de Ecthelion</h1>
+<input id="q" type="search" placeholder="Buscar en la biblioteca" aria-label="Buscar">
+<div class="campos" role="group" aria-label="Buscar en">
+<button data-c="todo" aria-pressed="true">Todo</button><button data-c="titulo" aria-pressed="false">Título</button><button data-c="autor" aria-pressed="false">Autor</button><button data-c="conceptos" aria-pressed="false">Concepto</button></div></header>
+<div class="almenas"></div>
+<main>
+<div class="filtros">
+<select id="concepto" aria-label="Concepto"><option value="">Todos los conceptos</option></select>
+<select id="idioma" aria-label="Idioma"><option value="">Todos los idiomas</option></select>
+<select id="formato" aria-label="Formato"><option value="">Todos los formatos</option></select>
+<select id="tipo" aria-label="Tipo"><option value="">Libros y revistas</option></select>
+</div>
+<p id="n" aria-live="polite">Abriendo la biblioteca…</p>
+<div id="lista"></div>
+</main>
+<script src="vendor/sqljs/sql-wasm-browser.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const norm=s=>(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+const esc=s=>String(s||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const IDIOMAS={es:'Español',en:'Inglés',pt:'Portugués'};
+let libros=[],campo='todo';
+function filas(db,sql){const r=db.exec(sql)[0];return r?r.values.map(v=>Object.fromEntries(r.columns.map((c,i)=>[c,v[i]]))):[]}
+function opciones(id,valores,nombre=v=>v){
+  for(const v of [...new Set(valores.filter(Boolean))].sort((a,b)=>a.localeCompare(b,'es')))$(id).add(new Option(nombre(v),v));
+}
+function mostrar(){
+  const t=norm($('q').value).split(/\s+/).filter(Boolean);
+  const c=$('concepto').value,i=$('idioma').value,f=$('formato').value,tp=$('tipo').value;
+  const res=libros.filter(l=>t.every(p=>l.busca[campo].includes(p))&&(!c||l.cs.includes(c))&&(!i||l.idioma===i)&&(!f||l.formatos.includes(f))&&(!tp||l.tipo===tp));
+  $('n').textContent=res.length?`${res.length} resultados${res.length>150?' (se muestran 150)':''}`:'Sin resultados. Probá buscar en “Todo” o quitar algún filtro.';
+  $('lista').innerHTML=res.slice(0,150).map(l=>`<article><h2>${esc(l.titulo)}</h2>
+<p>${esc([l.autor||'Autor sin cargar',l.anio,l.coleccion,l.tomo&&'tomo '+l.tomo].filter(Boolean).join(', '))}</p>
+<p>${esc([l.formatos.join(' y ').toUpperCase(),IDIOMAS[l.idioma],l.conceptos].filter(Boolean).join(' | '))}</p>
+<details><summary>Archivo</summary>${l.nombres.map(esc).join('<br>')}</details></article>`).join('');
+}
+async function abrir(){
+  try{
+    const SQL=await initSqlJs({locateFile:f=>'vendor/sqljs/'+f});
+    const r=await fetch('Base/WTE1.db',{cache:'no-cache'});
+    if(!r.ok)throw new Error('no se encontró Base/WTE1.db');
+    const db=new SQL.Database(new Uint8Array(await r.arrayBuffer()));
+    const arch={};
+    for(const a of filas(db,'SELECT libro_id,nombre,formato FROM archivos'))(arch[a.libro_id]??=[]).push(a);
+    libros=filas(db,'SELECT * FROM libros ORDER BY titulo COLLATE NOCASE').map(l=>{
+      const a=arch[l.id]||[];
+      l.formatos=[...new Set(a.map(x=>x.formato))];l.nombres=a.map(x=>x.nombre);
+      l.cs=(l.conceptos||'').split('; ');
+      l.busca={titulo:norm(l.titulo),autor:norm(l.autor),conceptos:norm(l.conceptos),
+        todo:norm([l.titulo,l.autor,l.conceptos,l.coleccion,l.editorial,...l.nombres].join(' '))};
+      return l});
+    opciones('concepto',libros.flatMap(l=>l.cs));
+    opciones('idioma',libros.map(l=>l.idioma).filter(x=>IDIOMAS[x]),v=>IDIOMAS[v]);
+    opciones('formato',libros.flatMap(l=>l.formatos),v=>v.toUpperCase());
+    opciones('tipo',libros.map(l=>l.tipo),v=>v==='libro'?'Solo libros':'Solo revistas');
+    mostrar();
+  }catch(e){$('n').textContent='No se pudo abrir la base: '+e.message}
+}
+$('q').addEventListener('input',mostrar);
+for(const s of document.querySelectorAll('select'))s.addEventListener('change',mostrar);
+for(const b of document.querySelectorAll('.campos button'))b.addEventListener('click',()=>{
+  campo=b.dataset.c;
+  for(const o of document.querySelectorAll('.campos button'))o.setAttribute('aria-pressed',o===b);
+  mostrar();
+});
+abrir();
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
+</script></body></html>
